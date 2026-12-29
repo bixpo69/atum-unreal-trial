@@ -1,0 +1,33 @@
+name: Check the build machine
+# started by hand only: nothing from a pull request or a stranger can use the secrets
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Machine as it comes
+        run: nproc; free -g; df -h /
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo docker image prune -af
+          df -h /
+      - name: Sign in to Epic's registry
+        env:
+          GHCR_USER: ${{ secrets.GHCR_USER }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          test -n "$GHCR_USER" -a -n "$GHCR_TOKEN" || { echo "A secret is missing: GHCR_USER or GHCR_TOKEN"; exit 1; }
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      - name: Fetch the engine image
+        run: |
+          for tag in dev-slim-5.9 dev-slim-5.8; do
+            if docker manifest inspect ghcr.io/epicgames/unreal-engine:$tag > /dev/null; then
+              echo "using $tag"; docker pull -q ghcr.io/epicgames/unreal-engine:$tag; docker images; df -h /; exit 0
+            fi
+            echo "$tag not available to this account"
+          done
+          exit 1
