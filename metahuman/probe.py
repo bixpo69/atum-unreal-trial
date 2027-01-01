@@ -1,4 +1,4 @@
-"""Fifth look: take three people, their skin and a few hairstyles out as plain files. What comes out is sealed before it leaves the machine."""
+"""Sixth look: take three people, their skin and a few hairstyles out as plain files. What comes out is sealed before it leaves the machine."""
 import unreal, os
 def say(*a): unreal.log("PROBE " + " ".join(str(x) for x in a))
 def attempt(name, f):
@@ -30,13 +30,27 @@ for name in ("Lorenzo", "Zuri", "Sook-ja"):
     short = name.replace("-", "")
     c = unreal.EditorAssetLibrary.duplicate_asset("/MetaHumanCharacter/Optional/Presets/" + name, "/Game/People/" + short)
     attempt("edit " + name, lambda: sub.try_add_object_to_edit(c))
-    if name == "Lorenzo": say("character", [(n, str(c.get_editor_property(n))[:300]) for n in dir(c) if not n.startswith("_") and not callable(getattr(c, n, None))])
+    def props(label):
+        for n in dir(c):
+            if n.startswith("_") or callable(getattr(c, n, None)): continue
+            try: val = c.get_editor_property(n)
+            except Exception: continue
+            if label: say(label, n, type(val).__name__, str(val)[:260])
+            if isinstance(val, unreal.Map):
+                for k, t in val.items():
+                    if isinstance(t, unreal.Texture2D): yield n, str(k).split(".")[-1].split(":")[0].strip("<> "), t
+    for n, k, t in list(props("before" if name == "Lorenzo" else "")):
+        attempt(f"map {n} {k} {t.blueprint_get_size_x()} {t.get_path_name()}", lambda: picture(t, f"people/{short}/map_{n}_{k}"))
     p = unreal.MetaHumanGeometryExportParams()
     for n in ("body_skeletal_mesh", "full_body_skeletal_mesh", "head_skeletal_mesh", "overwrite_existing_assets"): p.set_editor_property(n, True)
     p.set_editor_property("project_path", "/Game/Out/" + short)
     attempt("geometry " + name, lambda: lib.export_geometry(c, p))
     q = unreal.MetaHumanMaterialsExportParams(); q.set_editor_property("project_path", "/Game/Out/" + short + "/Skin")
+    if name == "Lorenzo": say("how", " ".join((lib.export_materials.__doc__ or "").split())[:900])
     attempt("skin " + name, lambda: lib.export_materials(c, q))
+    say("anywhere", [a for a in unreal.EditorAssetLibrary.list_assets("/Game", True) if "/Out/" not in a or "Skin" in a][:40])
+    try: say("skin settings", str(c.get_editor_property("skin_settings"))[:1500])
+    except Exception as e: say(repr(e))
 for a in unreal.EditorAssetLibrary.list_assets("/Game/Out", True):
     k, rel = kind(a), "people/" + a.split(".")[0][len("/Game/Out/"):]
     o = unreal.load_asset(a)
@@ -59,6 +73,8 @@ for style in ("Hair/Hair_S_Pixie", "Hair/Hair_L_AfroCurly", "Hair/Hair_M_BobBang
         if k == "StaticMesh": attempt("card " + rel + " " + str(o.get_num_vertices(0) if hasattr(o, "get_num_vertices") else ""), lambda: out(o, rel, "fbx"))
         elif k == "Texture2D": attempt(f"picture {rel} {o.blueprint_get_size_x()} {o.get_editor_property('compression_settings')}", lambda: picture(o, rel))
         elif k == "GroomAsset": attempt("groups", lambda: [(str(g.get_editor_property("group_name")) if hasattr(g, "group_name") else str(g)[:200]) for g in o.get_editor_property("hair_groups_info")])
+for a in list(unreal.EditorAssetLibrary.list_assets("/MetaHumanCharacter/Optional/BodyTextures", True)) + list(unreal.EditorAssetLibrary.list_assets("/MetaHumanCharacter/Lookdev_UHM", True)):
+    if kind(a) == "Texture2D": say("body picture", a.split(".")[0], unreal.load_asset(a).blueprint_get_size_x())
 b = unreal.load_asset("/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/Hair_S_Pixie_Binding")
 for n in ("source_skeletal_mesh", "target_skeletal_mesh", "groom"):
     m = attempt("binding " + n, lambda: b.get_editor_property(n))

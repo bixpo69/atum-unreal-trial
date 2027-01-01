@@ -2,7 +2,7 @@ name: MetaHuman probe
 # started by hand only: nothing from a pull request or a stranger can use the secrets
 on: workflow_dispatch
 permissions:
-  contents: read
+  contents: write      # only to leave the sealed output on a branch
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -41,11 +41,26 @@ jobs:
       - name: Seal what came out
         # this repository is public and Epic's content is not ours to hand out: only the holder of the private key can open it
         run: |
-          sudo chmod -R a+rX work
+          sudo chmod -R a+rwX work
           test -d work/out
+          pip install -q pillow
+          python3 - <<'P'
+          import glob
+          from PIL import Image
+          Image.MAX_IMAGE_PIXELS = None
+          for f in glob.glob("work/out/**/*.png", recursive=True):
+              try:
+                  i = Image.open(f)
+                  if max(i.size) > 2048: i.resize((i.width * 2048 // max(i.size), i.height * 2048 // max(i.size)), Image.LANCZOS).save(f)
+              except Exception as e: print("left", f, e)
+          P
           openssl rand -hex 32 > key.txt
           tar -C work -cf - out | openssl enc -aes-256-ctr -pbkdf2 -pass file:key.txt -out sealed.bin
           openssl pkeyutl -encrypt -pubin -inkey metahuman/seal.pub -pkeyopt rsa_padding_mode:oaep -in key.txt -out sealed.key
           rm key.txt; ls -la sealed.*
-      - uses: actions/upload-artifact@v4
-        with: { name: sealed, path: sealed.*, retention-days: 1, compression-level: 0 }
+      - name: Leave it on its own branch
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir leave && split -b 45m -d -a 3 sealed.bin leave/part. && mv sealed.key leave/ && cd leave
+          git init -q -b sealed && git add . && git -c user.name=build -c user.email=build@localhost commit -qm "Sealed output, removed once read"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" sealed
