@@ -1,0 +1,40 @@
+name: MetaHuman probe
+# started by hand only: nothing from a pull request or a stranger can use the secrets
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          sudo docker image prune -af > /dev/null
+          df -h / | tail -1; free -g | head -2; nproc
+      - name: Fetch the engine
+        env:
+          GHCR_USER: ${{ secrets.GHCR_USER }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin 2> /dev/null
+          docker pull -q ghcr.io/epicgames/unreal-engine:dev-slim-5.9
+          docker logout ghcr.io
+      - name: Is MetaHuman in it
+        run: |
+          docker run --rm ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
+            E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1); echo "engine at $E"
+            ls $E/Plugins/MetaHuman; du -sh $E/Plugins/MetaHuman/* 2>/dev/null
+            for p in MetaHumanCharacter; do ls $E/Plugins/MetaHuman/$p $E/Plugins/MetaHuman/$p/Content; du -sh $E/Plugins/MetaHuman/$p/Content/* ; ls $E/Plugins/MetaHuman/$p/Binaries/Linux | head; done
+            ls $E/Binaries/Linux | grep -i "^UnrealEditor" | head'
+      - name: Run it with no screen
+        run: |
+          mkdir -p work && cp metahuman/* work/ && chmod -R 777 work
+          docker run --rm -v "$PWD/work:/work" ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
+            E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1)
+            timeout 3000 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -run=pythonscript -script=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
+          grep -E "PROBE|Fatal|Unable to|LogInit: Error|plugin" work/log.txt | grep -v -iE "token|https?://" | cut -c1-900 | head -150
+          echo ---- ; tail -15 work/log.txt | grep -v -iE "token|https?://" | cut -c1-300
