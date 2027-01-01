@@ -36,5 +36,5 @@ jobs:
           docker run --rm -v "$PWD/work:/work" ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
             E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1)
             timeout 1500 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
-          grep -E "PROBE|Fatal error|SIG[A-Z]+|LogPython: (Error|Warning)|LogMetaHuman|LogEOS|[Ll]og-\?[Ii]n|[Ss]ign-\?[Ii]n|[Uu]nauthor|xdg-open|[Bb]rowser" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting" | cut -c1-1800 | head -400
+          grep -E "PROBE|Fatal error|SIG[A-Z]+|LogPython: (Error|Warning)|LogMetaHuman|LogEOS|[Ll]og-\?[Ii]n|[Ss]ign-\?[Ii]n|[Uu]nauthor|xdg-open|[Bb]rowser" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting" | cut -c1-1800 | head -600
           echo ---- ; free -g | head -2; find work/out -type f | head; du -sh work
