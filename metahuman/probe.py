@@ -1,5 +1,5 @@
-"""Seventh look: sign in, then take three people out rigged and with their own faces. What comes out is sealed before it leaves the machine."""
-import unreal, os
+"""The full take: every preset person rigged and with their own face, then the clothing, then every head of hair. What comes out is sealed before it leaves the machine."""
+import unreal, os, time
 def say(*a): unreal.log("PROBE " + " ".join(str(x) for x in a))
 def attempt(name, f):
     try: r = f(); say("OK", name, "->", str(r)[:400]); return r
@@ -24,56 +24,76 @@ def picture(obj, rel):
         try:
             if out(obj, rel, ext): return ext
         except Exception: pass
-say("character calls", [n for n in dir(sub) if not n.startswith("_")])
-say("export calls", [n for n in dir(lib) if not n.startswith("_")])
-for name in ("Lorenzo", "Zuri", "Sook-ja"):
-    short = name.replace("-", "")
-    c = unreal.EditorAssetLibrary.duplicate_asset("/MetaHumanCharacter/Optional/Presets/" + name, "/Game/People/" + short)
+P = "/MetaHumanCharacter/Optional/Presets"
+G = "/MetaHumanCharacter/Optional/Grooms"
+names = sorted(a.split(".")[-1] for a in unreal.EditorAssetLibrary.list_assets(P, False) if kind(a) == "MetaHumanCharacter")
+say("presets", len(names), names)
+start = time.time()
+
+def export_made(root, prefix):
+    for a in unreal.EditorAssetLibrary.list_assets(root, True):
+        k, rel = kind(a), prefix + a.split(".")[0][len(root):]
+        if any(x in rel for x in ("Animated", "Cavity", "Chest")): continue
+        o = unreal.load_asset(a)
+        if k in ("SkeletalMesh", "StaticMesh"): attempt("fbx " + rel, lambda: out(o, rel, "fbx"))
+        elif k == "Texture2D": attempt("picture " + rel, lambda: picture(o, rel))
+        elif k == "MaterialInstanceConstant":
+            say("  colours", rel, [(str(t.parameter_info.name), [round(x, 3) for x in t.parameter_value.to_tuple()]) for t in o.get_editor_property("vector_parameter_values")])
+            say("  numbers", rel, [(str(t.parameter_info.name), round(t.parameter_value, 4)) for t in o.get_editor_property("scalar_parameter_values")])
+
+def person(name):
+    short = name.replace("-", "").replace(" ", "")
+    c = unreal.EditorAssetLibrary.duplicate_asset(P + "/" + name, "/Game/People/" + short)
     attempt("edit " + name, lambda: sub.try_add_object_to_edit(c))
-    say("rig " + name)
     r = unreal.MetaHumanCharacterAutoRiggingRequestParams(); r.blocking = True; r.report_progress = False
     attempt("rig " + name, lambda: sub.request_auto_rigging(c, r))
-    say("rigged", name, attempt("state " + name, lambda: sub.get_rigging_state(c)))
-    def textures():
-        t = unreal.MetaHumanCharacterTextureRequestParams()
-        for field in ("blocking", "report_progress"): t.set_editor_property(field, field == "blocking")
-        say("texture request fields", [n for n in dir(t) if not n.startswith("_")])
-        return sub.request_texture_sources(c, t)
-    attempt("textures " + name, textures)
-    say("can build", name, sub.can_build_meta_human(c, True))
-    def props(label):
-        for n in dir(c):
-            if n.startswith("_") or callable(getattr(c, n, None)): continue
-            try: val = c.get_editor_property(n)
-            except Exception: continue
-            if label: say(label, n, type(val).__name__, str(val)[:260])
-            if isinstance(val, unreal.Map):
-                for k, t in val.items():
-                    if isinstance(t, unreal.Texture2D): yield n, str(k).split(".")[-1].split(":")[0].strip("<> "), t
-    for n, k, t in list(props("before" if name == "Lorenzo" else "")):
-        attempt(f"map {n} {k} {t.blueprint_get_size_x()} {t.get_path_name()}", lambda: picture(t, f"people/{short}/map_{n}_{k}"))
+    t = unreal.MetaHumanCharacterTextureRequestParams()
+    t.set_editor_property("blocking", True); t.set_editor_property("report_progress", False)
+    attempt("textures " + name, lambda: sub.request_texture_sources(c, t))
+    for label in ("body_type", "skin_settings", "head_model_settings"):
+        try: say(label, name, str(c.get_editor_property(label))[:300])
+        except Exception: pass
     p = unreal.MetaHumanGeometryExportParams()
-    for n in ("body_skeletal_mesh", "full_body_skeletal_mesh", "head_skeletal_mesh", "overwrite_existing_assets"): p.set_editor_property(n, True)
+    for n, v in (("body_skeletal_mesh", False), ("full_body_skeletal_mesh", True), ("head_skeletal_mesh", True), ("overwrite_existing_assets", True)): p.set_editor_property(n, v)
     p.set_editor_property("project_path", "/Game/Out/" + short)
     attempt("geometry " + name, lambda: lib.export_geometry(c, p))
     q = unreal.MetaHumanMaterialsExportParams(); q.set_editor_property("project_path", "/Game/Out/" + short + "/Skin")
-    if name == "Lorenzo": say("how", " ".join((lib.export_materials.__doc__ or "").split())[:900])
     attempt("skin " + name, lambda: lib.export_materials(c, q))
-    say("anywhere", [a for a in unreal.EditorAssetLibrary.list_assets("/Game", True) if "/Out/" not in a or "Skin" in a][:40])
-    try: say("skin settings", str(c.get_editor_property("skin_settings"))[:1500])
-    except Exception as e: say(repr(e))
-for a in unreal.EditorAssetLibrary.list_assets("/Game/Out", True):
-    k, rel = kind(a), "people/" + a.split(".")[0][len("/Game/Out/"):]
-    o = unreal.load_asset(a)
-    say("made", k, rel, (o.blueprint_get_size_x(), o.blueprint_get_size_y()) if k == "Texture2D" else "")
-    if k == "SkeletalMesh": attempt("fbx " + rel, lambda: out(o, rel, "fbx"))
-    elif k == "Texture2D": attempt("picture " + rel, lambda: picture(o, rel))
-    elif k == "MaterialInstanceConstant":
-        mel = unreal.MaterialEditingLibrary
-        say("  parent", o.get_editor_property("parent").get_path_name())
-        say("  pictures", [(str(t.parameter_info.name), t.parameter_value.get_path_name() if t.parameter_value else None) for t in o.get_editor_property("texture_parameter_values")])
-        say("  numbers", [(str(t.parameter_info.name), round(t.parameter_value, 4)) for t in o.get_editor_property("scalar_parameter_values")])
-        say("  colours", [(str(t.parameter_info.name), [round(x, 3) for x in t.parameter_value.to_tuple()]) for t in o.get_editor_property("vector_parameter_values")])
+    export_made("/Game/Out/" + short, "people/" + short)
+    attempt("done with " + name, lambda: sub.remove_object_to_edit(c))
+    attempt("clear " + name, lambda: unreal.EditorAssetLibrary.delete_directory("/Game/Out/" + short))
+    unreal.SystemLibrary.collect_garbage()
+
+for i, name in enumerate(names):
+    if time.time() - start > 3 * 3600: say("out of time, left", names[i:]); break
+    say("person", i + 1, "of", len(names), name, int(time.time() - start), "s")
+    attempt("person " + name, lambda: person(name))
+
+# clothing: everything the plugin holds, and whatever meshes and pictures its cloth assets are made from
+seen = set()
+def take(a, prefix):
+    package = a.split(".")[0]
+    if package in seen or not package.startswith("/MetaHumanCharacter/"): return
+    seen.add(package)
+    k = kind(package)
+    rel = prefix + package[len("/MetaHumanCharacter/"):]
+    say("cloth", k, package)
+    if k in ("SkeletalMesh", "StaticMesh"): attempt("fbx " + rel, lambda: out(unreal.load_asset(package), rel, "fbx"))
+    elif k == "Texture2D": attempt("picture " + rel, lambda: picture(unreal.load_asset(package), rel))
+    for d in reg.get_dependencies(package, unreal.AssetRegistryDependencyOptions()) or []: take(str(d), prefix)
+for root in ("/MetaHumanCharacter/Optional/Clothing", "/MetaHumanCharacter/Clothing", "/MetaHumanCharacter/Female", "/MetaHumanCharacter/Male"):
+    for a in unreal.EditorAssetLibrary.list_assets(root, True): attempt("take " + a, lambda: take(a, "clothing/"))
+
+# every head of hair, beard, brow and lash as card meshes
+for a in unreal.EditorAssetLibrary.list_assets(G + "/GroomAssets", True):
+    k, rel = kind(a), "hair/" + a.split(".")[0][len(G + "/GroomAssets/"):]
+    if any(x in rel for x in ("Helmet", "LOD4", "LOD5", "LOD6", "LOD7")): continue
+    if k == "StaticMesh": attempt("card " + rel, lambda: out(unreal.load_asset(a), rel, "fbx"))
+    elif k == "Texture2D": attempt("picture " + rel, lambda: picture(unreal.load_asset(a), rel))
+b = unreal.load_asset(G + "/Bindings/Hair/Hair_S_Pixie_Binding")
+for n in ("source_skeletal_mesh", "target_skeletal_mesh"):
+    m = attempt("binding " + n, lambda: b.get_editor_property(n))
+    if isinstance(m, unreal.SkeletalMesh): attempt("fbx binding " + n, lambda: out(m, "hair/" + n, "fbx"))
 total = 0
 for d, _, fs in os.walk(OUT):
     for f in fs: total += os.path.getsize(os.path.join(d, f))
