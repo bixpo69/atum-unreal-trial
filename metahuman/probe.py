@@ -1,4 +1,4 @@
-"""Sixth look: take three people, their skin and a few hairstyles out as plain files. What comes out is sealed before it leaves the machine."""
+"""Seventh look: sign in, then take three people out rigged and with their own faces. What comes out is sealed before it leaves the machine."""
 import unreal, os
 def say(*a): unreal.log("PROBE " + " ".join(str(x) for x in a))
 def attempt(name, f):
@@ -30,6 +30,17 @@ for name in ("Lorenzo", "Zuri", "Sook-ja"):
     short = name.replace("-", "")
     c = unreal.EditorAssetLibrary.duplicate_asset("/MetaHumanCharacter/Optional/Presets/" + name, "/Game/People/" + short)
     attempt("edit " + name, lambda: sub.try_add_object_to_edit(c))
+    say("rig " + name)
+    r = unreal.MetaHumanCharacterAutoRiggingRequestParams(); r.blocking = True; r.report_progress = False
+    attempt("rig " + name, lambda: sub.request_auto_rigging(c, r))
+    say("rigged", name, attempt("state " + name, lambda: sub.get_rigging_state(c)))
+    def textures():
+        t = unreal.MetaHumanCharacterTextureRequestParams()
+        for field in ("blocking", "report_progress"): t.set_editor_property(field, field == "blocking")
+        say("texture request fields", [n for n in dir(t) if not n.startswith("_")])
+        return sub.request_texture_sources(c, t)
+    attempt("textures " + name, textures)
+    say("can build", name, sub.can_build_meta_human(c, True))
     def props(label):
         for n in dir(c):
             if n.startswith("_") or callable(getattr(c, n, None)): continue
@@ -63,22 +74,6 @@ for a in unreal.EditorAssetLibrary.list_assets("/Game/Out", True):
         say("  pictures", [(str(t.parameter_info.name), t.parameter_value.get_path_name() if t.parameter_value else None) for t in o.get_editor_property("texture_parameter_values")])
         say("  numbers", [(str(t.parameter_info.name), round(t.parameter_value, 4)) for t in o.get_editor_property("scalar_parameter_values")])
         say("  colours", [(str(t.parameter_info.name), [round(x, 3) for x in t.parameter_value.to_tuple()]) for t in o.get_editor_property("vector_parameter_values")])
-G = "/MetaHumanCharacter/Optional/Grooms/GroomAssets"
-for style in ("Hair/Hair_S_Pixie", "Hair/Hair_L_AfroCurly", "Hair/Hair_M_BobBangs", "Eyebrows/Eyebrows_M_Natural", "Eyelashes/Eyelashes_L_Curl", "Beards/Beard_M_Curly"):
-    found = unreal.EditorAssetLibrary.list_assets(G + "/" + style, True)
-    say("style", style, len(found))
-    for a in found:
-        k, rel = kind(a), "hair/" + a.split(".")[0][len(G) + 1:]
-        o = unreal.load_asset(a)
-        if k == "StaticMesh": attempt("card " + rel + " " + str(o.get_num_vertices(0) if hasattr(o, "get_num_vertices") else ""), lambda: out(o, rel, "fbx"))
-        elif k == "Texture2D": attempt(f"picture {rel} {o.blueprint_get_size_x()} {o.get_editor_property('compression_settings')}", lambda: picture(o, rel))
-        elif k == "GroomAsset": attempt("groups", lambda: [(str(g.get_editor_property("group_name")) if hasattr(g, "group_name") else str(g)[:200]) for g in o.get_editor_property("hair_groups_info")])
-for a in list(unreal.EditorAssetLibrary.list_assets("/MetaHumanCharacter/Optional/BodyTextures", True)) + list(unreal.EditorAssetLibrary.list_assets("/MetaHumanCharacter/Lookdev_UHM", True)):
-    if kind(a) == "Texture2D": say("body picture", a.split(".")[0], unreal.load_asset(a).blueprint_get_size_x())
-b = unreal.load_asset("/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/Hair_S_Pixie_Binding")
-for n in ("source_skeletal_mesh", "target_skeletal_mesh", "groom"):
-    m = attempt("binding " + n, lambda: b.get_editor_property(n))
-    if isinstance(m, unreal.SkeletalMesh): attempt("fbx binding " + n, lambda: out(m, "hair/" + n, "fbx"))
 total = 0
 for d, _, fs in os.walk(OUT):
     for f in fs: total += os.path.getsize(os.path.join(d, f))

@@ -31,13 +31,29 @@ jobs:
             for p in MetaHumanCharacter; do ls $E/Plugins/MetaHuman/$p $E/Plugins/MetaHuman/$p/Content; du -sh $E/Plugins/MetaHuman/$p/Content/* ; ls $E/Plugins/MetaHuman/$p/Binaries/Linux | head; done
             ls $E/Binaries/Linux | grep -i "^UnrealEditor" | head'
       - name: Run it with no screen
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           mkdir -p work && cp metahuman/* work/ && chmod -R 777 work
+          # the sign-in link never goes to this public log: it is sealed to the owner's key and left on a branch
+          (
+            for i in $(seq 1 600); do
+              link=$(sudo grep -rhoE "VerificationUrlComplete=https://[A-Za-z0-9.-]*epicgames\.com/[^ ,\"']+" work/log.txt work/Saved/Logs 2>/dev/null | head -1 | cut -d= -f2-)
+              if [ -n "$link" ]; then
+                mkdir ask && printf '%s' "$link" | openssl pkeyutl -encrypt -pubin -inkey metahuman/seal.pub -pkeyopt rsa_padding_mode:oaep -out ask/link.enc
+                cd ask && git init -q -b signin && git add . && git -c user.name=build -c user.email=build@localhost commit -qm "Sealed, short-lived"
+                git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" signin > /dev/null 2>&1 && echo "sealed link left" || echo "could not leave the link"
+                break
+              fi
+              sleep 2
+            done
+          ) &
+          watcher=$!
           docker run --rm -v "$PWD/work:/work" ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
             E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1)
-            timeout 1500 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
-          grep -E "PROBE|Fatal error|SIG[A-Z]+|LogPython: (Error|Warning)|LogMetaHuman|LogEOS|[Ll]og-\?[Ii]n|[Ss]ign-\?[Ii]n|[Uu]nauthor|xdg-open|[Bb]rowser" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting" | cut -c1-1800 | head -600
-          echo ---- ; free -g | head -2; find work/out -type f | head; du -sh work
+            timeout 3000 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
+          kill $watcher 2>/dev/null || true
+          grep -E "PROBE|Fatal error|LogPython: (Error|Warning)|LogMetaHuman" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting|code" | cut -c1-1200 | head -600
+          find work/out -type f | head -60; du -sh work
       - name: Seal what came out
         # this repository is public and Epic's content is not ours to hand out: only the holder of the private key can open it
         run: |
