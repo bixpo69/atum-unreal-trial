@@ -6,7 +6,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -50,9 +50,9 @@ jobs:
           watcher=$!
           docker run --rm -v "$PWD/work:/work" ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
             E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1)
-            timeout 3000 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
+            timeout 13500 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
           kill $watcher 2>/dev/null || true
-          grep -E "PROBE|Fatal error|LogPython: (Error|Warning)|LogMetaHuman" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting|code" | cut -c1-1200 | head -600
+          grep -E "PROBE|Fatal error|LogPython: (Error|Warning)|LogMetaHuman" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting|code" | cut -c1-1200 | head -2500
           find work/out -type f | head -60; du -sh work
       - name: Seal what came out
         # this repository is public and Epic's content is not ours to hand out: only the holder of the private key can open it
@@ -67,11 +67,11 @@ jobs:
           for f in glob.glob("work/out/**/*.png", recursive=True):
               try:
                   i = Image.open(f)
-                  if max(i.size) > 2048: i.resize((i.width * 2048 // max(i.size), i.height * 2048 // max(i.size)), Image.LANCZOS).save(f)
+                  if max(i.size) > 1024: i.resize((i.width * 1024 // max(i.size), i.height * 1024 // max(i.size)), Image.LANCZOS).save(f)
               except Exception as e: print("left", f, e)
           P
           openssl rand -hex 32 > key.txt
-          tar -C work -cf - out | openssl enc -aes-256-ctr -pbkdf2 -pass file:key.txt -out sealed.bin
+          tar -C work -czf - out | openssl enc -aes-256-ctr -pbkdf2 -pass file:key.txt -out sealed.bin
           openssl pkeyutl -encrypt -pubin -inkey metahuman/seal.pub -pkeyopt rsa_padding_mode:oaep -in key.txt -out sealed.key
           rm key.txt; ls -la sealed.*
       - name: Leave it on its own branch
