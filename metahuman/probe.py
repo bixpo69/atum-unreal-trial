@@ -26,6 +26,8 @@ def picture(obj, rel):
         except Exception: pass
 P = "/MetaHumanCharacter/Optional/Presets"
 G = "/MetaHumanCharacter/Optional/Grooms"
+DONE = set("Ada Aera Aoi Asha Bo Bruce Cameron Lorenzo Zuri Sookja".lower().split())
+MODE, BATCH = os.environ.get("MODE", "people"), int(os.environ.get("BATCH", "0"))
 names = sorted(a.split(".")[-1] for a in unreal.EditorAssetLibrary.list_assets(P, False) if kind(a) == "MetaHumanCharacter")
 say("presets", len(names), names)
 start = time.time()
@@ -64,36 +66,40 @@ def person(name):
     attempt("clear " + name, lambda: unreal.EditorAssetLibrary.delete_directory("/Game/Out/" + short))
     unreal.SystemLibrary.collect_garbage()
 
-for i, name in enumerate(names):
-    if time.time() - start > 3 * 3600: say("out of time, left", names[i:]); break
-    say("person", i + 1, "of", len(names), name, int(time.time() - start), "s")
+# a few people to a run of the editor: it holds on to memory from each, and one long run was killed at the eighth
+left = [n for n in names if n.replace("-", "").replace(" ", "").lower() not in DONE]
+mine = left[BATCH * 4:BATCH * 4 + 4] if MODE == "people" else []
+say("left", len(left), "this run", mine)
+for name in mine:
+    say("person", name, int(time.time() - start), "s")
     attempt("person " + name, lambda: person(name))
 
-# clothing: everything the plugin holds, and whatever meshes and pictures its cloth assets are made from
-seen = set()
-def take(a, prefix):
-    package = a.split(".")[0]
-    if package in seen or not package.startswith("/MetaHumanCharacter/"): return
-    seen.add(package)
-    k = kind(package)
-    rel = prefix + package[len("/MetaHumanCharacter/"):]
-    say("cloth", k, package)
-    if k in ("SkeletalMesh", "StaticMesh"): attempt("fbx " + rel, lambda: out(unreal.load_asset(package), rel, "fbx"))
-    elif k == "Texture2D": attempt("picture " + rel, lambda: picture(unreal.load_asset(package), rel))
-    for d in reg.get_dependencies(package, unreal.AssetRegistryDependencyOptions()) or []: take(str(d), prefix)
-for root in ("/MetaHumanCharacter/Optional/Clothing", "/MetaHumanCharacter/Clothing", "/MetaHumanCharacter/Female", "/MetaHumanCharacter/Male"):
-    for a in unreal.EditorAssetLibrary.list_assets(root, True): attempt("take " + a, lambda: take(a, "clothing/"))
+if MODE == "other":
+    # clothing: everything the plugin holds, and whatever meshes and pictures its cloth assets are made from
+    seen = set()
+    def take(a, prefix):
+        package = a.split(".")[0]
+        if package in seen or not package.startswith("/MetaHumanCharacter/"): return
+        seen.add(package)
+        k = kind(package)
+        rel = prefix + package[len("/MetaHumanCharacter/"):]
+        say("cloth", k, package)
+        if k in ("SkeletalMesh", "StaticMesh"): attempt("fbx " + rel, lambda: out(unreal.load_asset(package), rel, "fbx"))
+        elif k == "Texture2D": attempt("picture " + rel, lambda: picture(unreal.load_asset(package), rel))
+        for d in reg.get_dependencies(package, unreal.AssetRegistryDependencyOptions()) or []: take(str(d), prefix)
+    for root in ("/MetaHumanCharacter/Optional/Clothing", "/MetaHumanCharacter/Clothing", "/MetaHumanCharacter/Female", "/MetaHumanCharacter/Male"):
+        for a in unreal.EditorAssetLibrary.list_assets(root, True): attempt("take " + a, lambda: take(a, "clothing/"))
 
-# every head of hair, beard, brow and lash as card meshes
-for a in unreal.EditorAssetLibrary.list_assets(G + "/GroomAssets", True):
-    k, rel = kind(a), "hair/" + a.split(".")[0][len(G + "/GroomAssets/"):]
-    if any(x in rel for x in ("Helmet", "LOD4", "LOD5", "LOD6", "LOD7")): continue
-    if k == "StaticMesh": attempt("card " + rel, lambda: out(unreal.load_asset(a), rel, "fbx"))
-    elif k == "Texture2D": attempt("picture " + rel, lambda: picture(unreal.load_asset(a), rel))
-b = unreal.load_asset(G + "/Bindings/Hair/Hair_S_Pixie_Binding")
-for n in ("source_skeletal_mesh", "target_skeletal_mesh"):
-    m = attempt("binding " + n, lambda: b.get_editor_property(n))
-    if isinstance(m, unreal.SkeletalMesh): attempt("fbx binding " + n, lambda: out(m, "hair/" + n, "fbx"))
+    # every head of hair, beard, brow and lash as card meshes
+    for a in unreal.EditorAssetLibrary.list_assets(G + "/GroomAssets", True):
+        k, rel = kind(a), "hair/" + a.split(".")[0][len(G + "/GroomAssets/"):]
+        if any(x in rel for x in ("Helmet", "LOD4", "LOD5", "LOD6", "LOD7")): continue
+        if k == "StaticMesh": attempt("card " + rel, lambda: out(unreal.load_asset(a), rel, "fbx"))
+        elif k == "Texture2D": attempt("picture " + rel, lambda: picture(unreal.load_asset(a), rel))
+    b = unreal.load_asset(G + "/Bindings/Hair/Hair_S_Pixie_Binding")
+    for n in ("source_skeletal_mesh", "target_skeletal_mesh"):
+        m = attempt("binding " + n, lambda: b.get_editor_property(n))
+        if isinstance(m, unreal.SkeletalMesh): attempt("fbx binding " + n, lambda: out(m, "hair/" + n, "fbx"))
 total = 0
 for d, _, fs in os.walk(OUT):
     for f in fs: total += os.path.getsize(os.path.join(d, f))

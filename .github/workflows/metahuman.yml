@@ -14,7 +14,8 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
           sudo docker image prune -af > /dev/null
-          df -h / | tail -1; free -g | head -2; nproc
+          sudo fallocate -l 24G /mnt/swap2 && sudo chmod 600 /mnt/swap2 && sudo mkswap -q /mnt/swap2 && sudo swapon /mnt/swap2 || echo "no more swap"
+          df -h / /mnt | tail -2; free -g; nproc
       - name: Fetch the engine
         env:
           GHCR_USER: ${{ secrets.GHCR_USER }}
@@ -37,7 +38,7 @@ jobs:
           # the sign-in link never goes to this public log: it is sealed to the owner's key and left on a branch
           (
             for i in $(seq 1 600); do
-              link=$(sudo grep -rhoE "VerificationUrlComplete=https://[A-Za-z0-9.-]*epicgames\.com/[^ ,\"']+" work/log.txt work/Saved/Logs 2>/dev/null | head -1 | cut -d= -f2-)
+              link=$(sudo grep -rhoE "VerificationUrlComplete=https://[A-Za-z0-9.-]*epicgames\.com/[^ ,\"']+" work/log*.txt work/Saved/Logs 2>/dev/null | head -1 | cut -d= -f2-)
               if [ -n "$link" ]; then
                 mkdir ask && printf '%s' "$link" | openssl pkeyutl -encrypt -pubin -inkey metahuman/seal.pub -pkeyopt rsa_padding_mode:oaep -out ask/link.enc
                 cd ask && git init -q -b signin && git add . && git -c user.name=build -c user.email=build@localhost commit -qm "Sealed, short-lived"
@@ -50,9 +51,13 @@ jobs:
           watcher=$!
           docker run --rm -v "$PWD/work:/work" ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
             E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1)
-            timeout 13500 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
+            one() {
+              MODE=$1 BATCH=$2 timeout 3600 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/probe.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log_$1$2.txt 2>&1; echo "$1 $2 exit $?"
+            }
+            one people 0; one other 0
+            for b in 1 2 3 4; do one people $b; done' || true
           kill $watcher 2>/dev/null || true
-          grep -E "PROBE|Fatal error|LogPython: (Error|Warning)|LogMetaHuman" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting|code" | cut -c1-1200 | head -2500
+          grep -E "PROBE (presets|left|person|NO|files|all done)|Fatal error|LogPython: Error" work/log_*.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting|code|user|auth|account" | cut -c1-1200 | head -2500
           find work/out -type f | head -60; du -sh work
       - name: Seal what came out
         # this repository is public and Epic's content is not ours to hand out: only the holder of the private key can open it
