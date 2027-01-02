@@ -1,0 +1,67 @@
+name: MetaHuman animations
+# started by hand only: nothing from a pull request or a stranger can use the secrets
+on: workflow_dispatch
+permissions:
+  contents: write      # only to leave the sealed output on a branch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          sudo docker image prune -af > /dev/null
+          df -h / | tail -1; free -g | head -2; nproc
+      - name: Fetch the engine
+        env:
+          GHCR_USER: ${{ secrets.GHCR_USER }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin 2> /dev/null
+          docker pull -q ghcr.io/epicgames/unreal-engine:dev-slim-5.9
+          docker logout ghcr.io
+      - name: Is MetaHuman in it
+        run: |
+          docker run --rm ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
+            E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1); echo "engine at $E"
+            ls $E/Plugins/MetaHuman; du -sh $E/Plugins/MetaHuman/* 2>/dev/null
+            for p in MetaHumanCharacter; do ls $E/Plugins/MetaHuman/$p $E/Plugins/MetaHuman/$p/Content; du -sh $E/Plugins/MetaHuman/$p/Content/* ; ls $E/Plugins/MetaHuman/$p/Binaries/Linux | head; done
+            ls $E/Binaries/Linux | grep -i "^UnrealEditor" | head'
+      - name: Run it with no screen
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p work && cp metahuman/* work/ && chmod -R 777 work
+          docker run --rm -v "$PWD/work:/work" ghcr.io/epicgames/unreal-engine:dev-slim-5.9 bash -c '
+            E=$(find / -maxdepth 5 -type d -name Engine -path "*nreal*" 2>/dev/null | head -1)
+            timeout 3000 $E/Binaries/Linux/UnrealEditor-Cmd /work/Probe.uproject -ExecutePythonScript=/work/anim.py -nullrhi -unattended -nosplash -nosound -stdout -FullStdOutLogOutput > /work/log.txt 2>&1; echo "exit $?"' || true
+          grep -E "PROBE|Fatal error|LogPython: (Error|Warning)|LogMetaHuman" work/log.txt | sed -E "s,https?://[^ ]+,(address),g" | grep -v -iE "token|Mounting|code" | cut -c1-1200 | head -2500
+          find work/out -type f | head -60; du -sh work
+      - name: Seal what came out
+        # this repository is public and Epic's content is not ours to hand out: only the holder of the private key can open it
+        run: |
+          sudo chmod -R a+rwX work
+          test -d work/out
+          pip install -q pillow
+          python3 - <<'P'
+          import glob
+          from PIL import Image
+          Image.MAX_IMAGE_PIXELS = None
+          for f in glob.glob("work/out/**/*.png", recursive=True):
+              try:
+                  i = Image.open(f)
+                  if max(i.size) > 1024: i.resize((i.width * 1024 // max(i.size), i.height * 1024 // max(i.size)), Image.LANCZOS).save(f)
+              except Exception as e: print("left", f, e)
+          P
+          openssl rand -hex 32 > key.txt
+          tar -C work -czf - out | openssl enc -aes-256-ctr -pbkdf2 -pass file:key.txt -out sealed.bin
+          openssl pkeyutl -encrypt -pubin -inkey metahuman/seal.pub -pkeyopt rsa_padding_mode:oaep -in key.txt -out sealed.key
+          rm key.txt; ls -la sealed.*
+      - name: Leave it on its own branch
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir leave && split -b 45m -d -a 3 sealed.bin leave/part. && mv sealed.key leave/ && cd leave
+          git init -q -b sealed-anim && git add . && git -c user.name=build -c user.email=build@localhost commit -qm "Sealed output, removed once read"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" sealed-anim
